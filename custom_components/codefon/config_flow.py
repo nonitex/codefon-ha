@@ -27,11 +27,11 @@ class CodefonConfigFlow(ConfigFlow, domain=DOMAIN):
         self._name: str = "Codefon"
         self._ws_port: int = 81
 
-    async def _found(self, host: str, ws_port: int) -> None:
+    async def _found(self, host: str, ws_port: int, raise_on_progress: bool = True) -> None:
         """Reads /api/info (raises CodefonError); the device's MAC is the unique
         id. Aborts the flow if the device is known (and moves it to host)."""
         info = await async_get_info(async_get_clientsession(self.hass), host)
-        await self.async_set_unique_id(info["id"])
+        await self.async_set_unique_id(info["id"], raise_on_progress=raise_on_progress)
         # Known device at a new address: just move it.
         self._abort_if_unique_id_configured(updates={CONF_HOST: host})
         self._host = host
@@ -43,7 +43,8 @@ class CodefonConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             try:
-                await self._found(user_input[CONF_HOST].strip(), 81)
+                # Typed in by hand: goes ahead even while it is also discovered.
+                await self._found(user_input[CONF_HOST].strip(), 81, raise_on_progress=False)
             except CodefonError:
                 errors["base"] = "cannot_connect"
             else:

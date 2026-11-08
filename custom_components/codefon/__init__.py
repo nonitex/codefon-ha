@@ -12,13 +12,15 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import CodefonAuthError, CodefonClient, CodefonError, async_unpair
+from .blueprint import async_install_blueprint
 from .const import CONF_TOKEN, CONF_WS_PORT, DOMAIN
 from .panel import async_remove_panel, async_setup_panel
+from .recordings import async_setup_recordings
 from .relay import Relay
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = [Platform.BUTTON, Platform.EVENT, Platform.SENSOR]
+PLATFORMS = [Platform.BUTTON, Platform.EVENT, Platform.SENSOR, Platform.SWITCH]
 
 @dataclass
 class CodefonData:
@@ -56,6 +58,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: CodefonConfigEntry) -> b
     entry.runtime_data = CodefonData(client, relay)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await async_setup_panel(hass)
+    async_setup_recordings(hass)
+    await async_install_blueprint(hass)
     return True
 
 

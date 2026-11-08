@@ -57,6 +57,9 @@
             "name": "Name"
           }
         }
+      },
+      "recent": {
+        "name": "Event list"
       }
     },
     "event": {
@@ -101,6 +104,11 @@
       },
       "open_door": {
         "name": "Open door"
+      }
+    },
+    "switch": {
+      "call_recording": {
+        "name": "Call recording"
       }
     }
   }

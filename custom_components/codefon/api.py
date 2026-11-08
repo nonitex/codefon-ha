@@ -90,7 +90,70 @@ async def async_unpair(session: aiohttp.ClientSession, host: str, token: str) ->
         raise CodefonError(str(err)) from err
 
 
-# A listener gets (kind, message): kind is "hello", "state", "event", "audio"
+async def async_get_recordings(session: aiohttp.ClientSession, host: str, token: str) -> dict[str, Any]:
+    """GET /api/recordings: {"enabled": bool, "recordings": [[epoch, flat, seconds], ...]}, oldest first."""
+    try:
+        async with session.get(
+            f"http://{host}/api/recordings",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=aiohttp.ClientTimeout(total=15),
+        ) as resp:
+            if resp.status == 401:
+                raise CodefonAuthError("unauthorized")
+            if resp.status != 200:
+                raise CodefonError(f"/api/recordings: HTTP {resp.status}")
+            return await resp.json(content_type=None)
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
+        raise CodefonError(str(err)) from err
+
+
+async def async_get_recent(session: aiohttp.ClientSession, host: str, token: str) -> dict[str, Any]:
+    """GET /api/recent: {"total": n, "events": [...]}, the newest finished calls first (as MQTT's "recent")."""
+    try:
+        async with session.get(
+            f"http://{host}/api/recent",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=aiohttp.ClientTimeout(total=15),
+        ) as resp:
+            if resp.status == 401:
+                raise CodefonAuthError("unauthorized")
+            if resp.status != 200:
+                raise CodefonError(f"/api/recent: HTTP {resp.status}")
+            return await resp.json(content_type=None)
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
+        raise CodefonError(str(err)) from err
+
+
+async def async_set_recording(session: aiohttp.ClientSession, host: str, token: str, on: bool) -> bool:
+    """POST /api/recording: switches the call recording; returns the new setting."""
+    try:
+        async with session.post(
+            f"http://{host}/api/recording",
+            json={"on": on},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=aiohttp.ClientTimeout(total=10),
+        ) as resp:
+            if resp.status == 401:
+                raise CodefonAuthError("unauthorized")
+            if resp.status != 200:
+                raise CodefonError(f"/api/recording: HTTP {resp.status}")
+            return bool((await resp.json(content_type=None)).get("rec"))
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
+        raise CodefonError(str(err)) from err
+
+
+def recording_request(session: aiohttp.ClientSession, host: str, token: str, epoch: int, flat: int):
+    """GET /api/rec: a call's audio as 16-bit WAV; use as `async with`."""
+    return session.get(
+        f"http://{host}/api/rec",
+        params={"t": str(epoch), "f": str(flat)},
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=aiohttp.ClientTimeout(total=None, sock_connect=10, sock_read=60),
+    )
+
+
+# A listener gets (kind, message): kind is "hello", "state", "event", "audio",
+# "settings", "recent" (the list of finished calls changed: fetch /api/recent)
 # or "connection" (message {"connected": bool}).
 Listener = Callable[[str, dict[str, Any]], None]
 # An audio listener gets the binary frames as they come (header included).
@@ -125,6 +188,9 @@ class CodefonClient:
         self._first_error: Exception | None = None
         self.hello: dict[str, Any] | None = None
         self.state: dict[str, Any] = {"state": "idle"}
+        # The device's settings shown in Home Assistant ("rec": call recording
+        # on), from the hello and every "settings" message.
+        self.settings: dict[str, Any] = {}
         self.connected = False
         self.auth_failed = False
 
@@ -209,10 +275,14 @@ class CodefonClient:
             return
         if kind == "hello":
             self.hello = msg
+            if "rec" in msg:
+                self.settings["rec"] = msg["rec"]
             self._first.set()
         elif kind == "state":
             self.state = msg
-        elif kind not in ("event", "audio"):
+        elif kind == "settings":
+            self.settings.update({k: v for k, v in msg.items() if k != "t"})
+        elif kind not in ("event", "audio", "recent"):
             return
         self._notify(kind, msg)
 

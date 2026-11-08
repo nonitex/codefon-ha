@@ -57,6 +57,9 @@
             "name": "Név"
           }
         }
+      },
+      "recent": {
+        "name": "Eseménylista"
       }
     },
     "event": {
@@ -101,6 +104,11 @@
       },
       "open_door": {
         "name": "Ajtónyitás"
+      }
+    },
+    "switch": {
+      "call_recording": {
+        "name": "Hívások felvétele"
       }
     }
   }

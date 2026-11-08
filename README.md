@@ -22,7 +22,19 @@ máskor.
   működnek, és a panel a HTTPS címre mutat. A `/kaputelefon?hivas=1` cím
   egy koppintással fel is veszi a csöngető hívást.
 
-Készül még: az értesítés csöngetéskor automatizálás nélkül.
+- **Codefon panel** (oldalsáv, csak rendszergazdáknak): a naplózó saját
+  webes felülete (Események, Lakások, Beállítások, Hívás, Szerviz) a HA-n
+  belül, a Nabu Casán át is. Jelszó nem kell hozzá: az integráció a
+  párosításkor kapott tokennel lép be. A naplózó minden beállítása itt
+  változtatható, ezért csak rendszergazda nyithatja meg.
+
+- **Értesítés csengetéskor** (blueprint): az integráció magától telepíti a
+  „Codefon: csengetés → értesítés a telefonra” tervrajzot. Beállítások →
+  Automatizálások → Tervrajzok → ezt választva csak a naplózót, a lakásszámot
+  és a telefonokat kell megadni. Koppintásra a Kaputelefon panel nyílik
+  (kérésre rögtön fel is veszi), a Felvétel gomb mindig felveszi; utána az
+  értesítés csendben mutatja, mi lett a hívással (felvétel, kapunyitás, vége,
+  nem vették fel).
 
 ## Telepítés
 

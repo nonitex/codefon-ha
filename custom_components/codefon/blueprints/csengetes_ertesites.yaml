@@ -1,0 +1,175 @@
+# Installed by the Codefon integration into blueprints/automation/codefon/
+# (custom_components/codefon/blueprint.py); a new version replaces it.
+blueprint:
+  name: "Codefon: csengetés → értesítés a telefonra"
+  description: >-
+    Ha a megadott lakásba csengetnek, értesítést küld a kiválasztott
+    telefonokra. Koppintásra a Kaputelefon panel nyílik (beállítható, hogy
+    rögtön fel is vegye), a Felvétel gomb mindig felveszi. Utána ugyanaz az
+    értesítés csendben frissül: ki vette fel, volt-e kapunyitás, mikor lett
+    vége, vagy nem vették fel.
+  domain: automation
+  homeassistant:
+    min_version: "2025.4.0"
+  input:
+    codefon:
+      name: Codefon naplózó
+      description: A naplózó eseményei (az „event” entitása).
+      selector:
+        entity:
+          filter:
+            - integration: codefon
+              domain: event
+    flat:
+      name: Lakásszám
+      description: Ennek a lakásnak a csengetésére szól az értesítés.
+      selector:
+        number:
+          min: 1
+          max: 255
+          mode: box
+    phones:
+      name: Telefonok
+      description: A Home Assistant alkalmazással bejelentkezett telefonok.
+      selector:
+        device:
+          multiple: true
+          filter:
+            - integration: mobile_app
+    pick_up_on_tap:
+      name: Koppintásra azonnal felveszi
+      description: >-
+        Be: az értesítésre koppintva a hívás rögtön felvevődik. Ki: csak a
+        panel nyílik, a Felvétel gombbal lehet felvenni.
+      default: false
+      selector:
+        boolean:
+    follow_up:
+      name: Frissítés a hívás végéig
+      description: Az értesítés mutatja, mi történt a hívással (felvétel, kapunyitás, vége).
+      default: true
+      selector:
+        boolean:
+
+mode: single
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input codefon
+    not_from: unavailable
+    not_to: unavailable
+
+variables:
+  codefon: !input codefon
+  flat: !input flat
+  phones: !input phones
+  pick_up_on_tap: !input pick_up_on_tap
+  follow_up: !input follow_up
+  tag: "codefon_{{ flat | int }}"
+  services: >-
+    {{ phones | map('device_attr', 'name') | map('slugify')
+       | map('regex_replace', '^', 'notify.mobile_app_') | list }}
+  ev: "{{ trigger.to_state.attributes if trigger.to_state else {} }}"
+
+conditions:
+  - condition: template
+    value_template: "{{ ev.get('event_type') == 'ring' and (ev.get('flat') | int(0)) == (flat | int) }}"
+
+actions:
+  - variables:
+      started: "{{ now().timestamp() }}"
+      log: "Csengetés {{ now().strftime('%H:%M:%S') }}"
+      door: false
+      finished: false
+      tap_uri: "/kaputelefon?hivas=1{{ '&fel=1' if pick_up_on_tap else '' }}"
+  - repeat:
+      for_each: "{{ services }}"
+      sequence:
+        - action: "{{ repeat.item }}"
+          continue_on_error: true
+          data:
+            title: Csengetnek a kapuban
+            message: "{{ flat | int }}. lakás · koppints a {{ 'felvételhez' if pick_up_on_tap else 'panelhez' }}"
+            data:
+              tag: "{{ tag }}"
+              channel: Kaputelefon
+              importance: high
+              priority: high
+              ttl: 0
+              vibrationPattern: "0, 400, 200, 400, 200, 400"
+              clickAction: "{{ tap_uri }}"
+              url: "{{ tap_uri }}"
+              push:
+                interruption-level: time-sensitive
+              actions:
+                - action: URI
+                  title: Felvétel
+                  uri: /kaputelefon?hivas=1&fel=1
+  - condition: template
+    value_template: "{{ follow_up }}"
+  - repeat:
+      until: "{{ finished }}"
+      sequence:
+        # The door event comes when the lock closes again, so it may arrive
+        # a little after the end of the talk: after the end, a short wait.
+        - wait_for_trigger:
+            - trigger: state
+              entity_id: !input codefon
+              not_from: unavailable
+              not_to: unavailable
+          timeout: "{{ '00:00:20' if log is search('vége|bontott|nem vették') else '00:10:00' }}"
+          continue_on_timeout: true
+        - if:
+            - condition: template
+              value_template: "{{ wait.trigger is none }}"
+          then:
+            - variables:
+                finished: true
+          else:
+            - variables:
+                e: "{{ wait.trigger.to_state.attributes }}"
+                t: "{{ e.get('event_type') }}"
+                mine: "{{ (e.get('flat') | int(0)) == (flat | int) and t in ['answered', 'door', 'talk_ended', 'unanswered', 'canceled'] }}"
+                s: "{{ (now().timestamp() - started) | round(0) | int }}"
+            - if:
+                - condition: template
+                  value_template: "{{ mine }}"
+              then:
+                - variables:
+                    line: >-
+                      {% if t == 'answered' %}felvéve {{ 'a lakástelefonon' if e.get('by') == 'handset' else 'mobilról' }} +{{ s }} s
+                      {%- elif t == 'door' %}{% set l = e.get('lock_s') | float(0) %}kapunyitás +{{ ([s - l, 0] | max) | round(0) | int }} s
+                      {%- elif t == 'talk_ended' %}{% set k = (e.get('talk_s') or 0) | int %}vége +{{ s }} s{% if k > 0 %} (beszélgetés {{ k // 60 }}:{{ '%02d' % (k % 60) }}){% endif %}{% if not door %} · nyitás nem volt{% endif %}
+                      {%- elif t == 'unanswered' %}nem vették fel, vége +{{ s }} s
+                      {%- else %}a hívó bontott +{{ s }} s{% endif %}
+                    base: "{{ log | replace(' · nyitás nem volt', '') if t == 'door' else log }}"
+                - variables:
+                    log: "{{ (base ~ ' · ' ~ line)[:255] }}"
+                    door: "{{ door or t == 'door' }}"
+                    finished: "{{ t == 'door' and log is search('vége') }}"
+                    title: >-
+                      {% if t == 'unanswered' %}Kaputelefon: nem fogadott hívás
+                      {%- elif t == 'canceled' %}Kaputelefon: a hívó bontott
+                      {%- elif t == 'talk_ended' %}Kaputelefon: hívás vége
+                      {%- elif t == 'door' %}Kaputelefon: kapunyitás
+                      {%- else %}Kaputelefon: már felvették{% endif %}
+                - repeat:
+                    for_each: "{{ services }}"
+                    sequence:
+                      - action: "{{ repeat.item }}"
+                        continue_on_error: true
+                        data:
+                          title: "{{ title }}"
+                          message: "{{ log }}"
+                          data:
+                            tag: "{{ tag }}"
+                            channel: Kaputelefon frissítés
+                            importance: high
+                            alert_once: true
+                            priority: high
+                            ttl: 0
+                            clickAction: /kaputelefon
+                            url: /kaputelefon
+                            push:
+                              interruption-level: passive
